@@ -18,20 +18,27 @@ If Mona's ML files are not yet present, this service raises a clear,
 descriptive MLServiceUnavailableError instead of crashing the app.
 """
 
-import importlib
+"""
+ML integration service for AgriAssist.
+Connects the existing FastAPI backend to Mona's ML prediction module.
+"""
+
 import importlib.util
 from pathlib import Path
 from typing import Any
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 ML_DIR = BASE_DIR / "ml"
-ML_PREDICT_MODULE_PATH = ML_DIR / "predict.py"
-ML_MODEL_PATH = ML_DIR / "fine_tuned_best.keras"
+
+ML_PREDICT_MODULE_PATH = ML_DIR / "prediction.py"
+ML_MODEL_PATH = ML_DIR / "mobilenetv3_finetuned.keras"
 ML_CLASS_MAPPING_PATH = ML_DIR / "class_mapping.json"
+ML_OOD_PROFILE_PATH = ML_DIR / "ood_profiles.npz"
+ML_OOD_THRESHOLD_PATH = ML_DIR / "ood_thresholds.json"
 
 
 class MLServiceUnavailableError(Exception):
-    """Raised when Mona's ML module or model files are not available."""
+    """Raised when the ML module or required model files are unavailable."""
 
     def __init__(self, message: str):
         self.message = message
@@ -39,81 +46,117 @@ class MLServiceUnavailableError(Exception):
 
 
 def _check_ml_files_present() -> list[str]:
-    """Return a list of human-readable messages for any missing ML files."""
-    missing = []
-    if not ML_PREDICT_MODULE_PATH.exists():
-        missing.append("backend/ml/predict.py is missing")
-    if not ML_MODEL_PATH.exists():
-        missing.append("backend/ml/fine_tuned_best.keras is missing")
-    if not ML_CLASS_MAPPING_PATH.exists():
-        missing.append("backend/ml/class_mapping.json is missing")
-    return missing
+    required_files = [
+        ML_PREDICT_MODULE_PATH,
+        ML_MODEL_PATH,
+        ML_CLASS_MAPPING_PATH,
+        ML_OOD_PROFILE_PATH,
+        ML_OOD_THRESHOLD_PATH,
+    ]
+
+    return [
+        f"backend/ml/{file.name} is missing"
+        for file in required_files
+        if not file.is_file()
+    ]
 
 
 def _load_predict_function():
-    """
-    Dynamically load Mona's predict_image function from backend/ml/predict.py.
-
-    We do NOT reimplement or modify her code. We only import it.
-    """
     missing = _check_ml_files_present()
+
     if missing:
         raise MLServiceUnavailableError(
-            "ML module is not available yet. Missing: " + "; ".join(missing)
+            "ML files are missing: " + "; ".join(missing)
         )
 
-    spec = importlib.util.spec_from_file_location("mona_predict", ML_PREDICT_MODULE_PATH)
+    spec = importlib.util.spec_from_file_location(
+        "agriassist_ml_prediction",
+        ML_PREDICT_MODULE_PATH,
+    )
+
     if spec is None or spec.loader is None:
         raise MLServiceUnavailableError(
-            "Could not load backend/ml/predict.py. Please verify the file is valid Python."
+            "Could not load backend/ml/prediction.py."
         )
 
     module = importlib.util.module_from_spec(spec)
+
     try:
         spec.loader.exec_module(module)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         raise MLServiceUnavailableError(
-            f"Failed to import backend/ml/predict.py: {exc}"
+            f"Could not initialize the ML model: {exc}"
         ) from exc
 
-    if not hasattr(module, "predict_image"):
+    predict_image = getattr(module, "predict_image", None)
+
+    if not callable(predict_image):
         raise MLServiceUnavailableError(
-            "backend/ml/predict.py was found but does not define a predict_image() function."
+            "prediction.py must define a callable predict_image(image_path)."
         )
 
-    return module.predict_image
+    return predict_image
 
 
 def predict_disease(image_path: str) -> dict[str, Any]:
-    """
-    Call Mona's predict_image(image_path) and normalize the result.
+    """Predict crop disease and normalize the result for FastAPI."""
 
-    Raises:
-        MLServiceUnavailableError: if the ML module/files are missing or fail to load.
-    """
     predict_image = _load_predict_function()
 
     try:
-        result = predict_image(image_path)
-    except Exception as exc:  # noqa: BLE001
+        result = predict_image(str(image_path))
+    except Exception as exc:
         raise MLServiceUnavailableError(
-            f"The ML model failed to produce a prediction: {exc}"
+            f"The ML prediction failed: {exc}"
         ) from exc
 
     if not isinstance(result, dict):
         raise MLServiceUnavailableError(
-            "predict_image() returned an unexpected format. Expected a dict with "
-            "'crop', 'disease', and 'confidence' keys."
+            "The ML model returned an invalid response."
         )
 
-    for key in ("crop", "disease", "confidence"):
-        if key not in result:
-            raise MLServiceUnavailableError(
-                f"predict_image() result is missing the '{key}' field."
-            )
+    prediction_status = result.get("status")
+
+    if prediction_status == "ERROR":
+        raise MLServiceUnavailableError(
+            str(result.get("reason") or "The ML prediction failed.")
+        )
+
+    if prediction_status == "UNKNOWN":
+        raise MLServiceUnavailableError(
+            "The image could not be confidently matched to a supported class."
+        )
+
+    if prediction_status != "SUPPORTED":
+        raise MLServiceUnavailableError(
+            f"Unexpected ML prediction status: {prediction_status!r}"
+        )
+
+    predicted_class = result.get("disease")
+    confidence = result.get("confidence")
+
+    if not predicted_class or confidence is None:
+        raise MLServiceUnavailableError(
+            "The ML model did not return disease and confidence values."
+        )
+
+    predicted_class = str(predicted_class)
+
+    if "_" in predicted_class:
+        crop, disease_name = predicted_class.split("_", 1)
+    else:
+        crop = "Unknown"
+        disease_name = predicted_class
+
+    try:
+        confidence = float(confidence)
+    except (TypeError, ValueError) as exc:
+        raise MLServiceUnavailableError(
+            "The ML model returned an invalid confidence value."
+        ) from exc
 
     return {
-        "crop": result["crop"],
-        "disease": result["disease"],
-        "confidence": float(result["confidence"]),
+        "crop": crop,
+        "disease": disease_name,
+        "confidence": confidence,
     }

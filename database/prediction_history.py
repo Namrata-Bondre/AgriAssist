@@ -1,3 +1,4 @@
+
 from database.connection import get_connection
 
 
@@ -17,10 +18,6 @@ def get_prediction_history(user_id):
                 crop,
                 disease,
                 confidence,
-                status,
-                [condition],
-                severity,
-                recommendation,
                 created_at
             FROM Predictions
             WHERE user_id = ?

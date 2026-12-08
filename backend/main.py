@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from backend.routers import chatbot, fertilizer, predict, treatment, upload, weather
+from backend.routers import auth, chatbot, fertilizer, predict, prediction_history, treatment, upload, weather
 from backend.utils.file_utils import BASE_DIR, ensure_upload_dir_exists
 
 # Load environment variables from backend/.env
@@ -26,11 +26,20 @@ app = FastAPI(
     version="1.0.0",
 )
 
+
 # ---------------------------------------------------------------------------
 # CORS configuration (environment-based)
 # ---------------------------------------------------------------------------
-allowed_origins_raw = os.getenv("ALLOWED_ORIGINS", "http://localhost:5173")
-allowed_origins = [origin.strip() for origin in allowed_origins_raw.split(",") if origin.strip()]
+allowed_origins_raw = os.getenv(
+    "ALLOWED_ORIGINS",
+    "http://localhost:5173,http://localhost:5174"
+)
+
+allowed_origins = [
+    origin.strip()
+    for origin in allowed_origins_raw.split(",")
+    if origin.strip()
+]
 
 app.add_middleware(
     CORSMiddleware,
@@ -51,10 +60,12 @@ app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="stat
 # ---------------------------------------------------------------------------
 app.include_router(upload.router)
 app.include_router(predict.router)
+app.include_router(prediction_history.router)
 app.include_router(treatment.router)
 app.include_router(fertilizer.router)
 app.include_router(chatbot.router)
 app.include_router(weather.router)
+app.include_router(auth.router)
 
 
 # ---------------------------------------------------------------------------
