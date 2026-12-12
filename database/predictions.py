@@ -14,40 +14,23 @@ def save_prediction(
     recommendation=None
 ):
     connection = None
-    cursor = None
 
     try:
         connection = get_connection()
         cursor = connection.cursor()
 
-        query = """
-            INSERT INTO Predictions
-            (
-                user_id,
-                image_path,
-                crop,
-                disease,
-                confidence,
-                status,
-                [condition],
-                severity,
-                recommendation
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """
-
         cursor.execute(
-            query,
+            """
+            INSERT INTO "Predictions"
             (
-                user_id,
-                image_path,
-                crop,
-                disease,
-                confidence,
-                status,
-                condition_text,
-                severity,
-                recommendation
+                user_id, image_path, crop, disease, confidence,
+                status, "condition", severity, recommendation
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                user_id, image_path, crop, disease, confidence,
+                status, condition_text, severity, recommendation
             )
         )
 
@@ -55,13 +38,10 @@ def save_prediction(
         print("Prediction saved successfully!")
 
     except Exception:
-        if connection is not None:
+        if connection:
             connection.rollback()
         raise
 
     finally:
-        if cursor is not None:
-            cursor.close()
-
-        if connection is not None:
+        if connection:
             connection.close()

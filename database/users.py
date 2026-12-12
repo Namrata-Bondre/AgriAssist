@@ -7,48 +7,35 @@ password_hash = PasswordHash.recommended()
 
 def add_user(name, email, password, phone=None):
     connection = None
-    cursor = None
-
     try:
         connection = get_connection()
         cursor = connection.cursor()
 
         hashed_password = password_hash.hash(password)
 
-        query = """
-            INSERT INTO Users (name, email, phone, password_hash)
-            VALUES (?, ?, ?, ?)
-        """
-
         cursor.execute(
-            query,
+            """
+            INSERT INTO "Users" (name, email, phone, password_hash)
+            VALUES (%s, %s, %s, %s)
+            """,
             (name, email, phone, hashed_password)
         )
 
         connection.commit()
-
-        return {
-            "success": True,
-            "message": "User registered successfully"
-        }
+        return {"success": True, "message": "User registered successfully"}
 
     except Exception:
-        if connection is not None:
+        if connection:
             connection.rollback()
         raise
 
     finally:
-        if cursor is not None:
-            cursor.close()
-
-        if connection is not None:
+        if connection:
             connection.close()
 
 
 def verify_user(email, password):
     connection = None
-    cursor = None
-
     try:
         connection = get_connection()
         cursor = connection.cursor()
@@ -56,29 +43,26 @@ def verify_user(email, password):
         cursor.execute(
             """
             SELECT user_id, name, email, password_hash
-            FROM Users
-            WHERE email = ?
+            FROM "Users"
+            WHERE email = %s
             """,
             (email,)
         )
 
         user = cursor.fetchone()
 
-        if user is None or not user.password_hash:
+        if user is None or not user[3]:
             return None
 
-        if not password_hash.verify(password, user.password_hash):
+        if not password_hash.verify(password, user[3]):
             return None
 
         return {
-            "user_id": user.user_id,
-            "name": user.name,
-            "email": user.email
+            "user_id": user[0],
+            "name": user[1],
+            "email": user[2]
         }
 
     finally:
-        if cursor is not None:
-            cursor.close()
-
-        if connection is not None:
+        if connection:
             connection.close()

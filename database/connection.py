@@ -1,11 +1,11 @@
-import pyodbc
 
+import os
+import psycopg
 
 def get_connection():
-    connection = pyodbc.connect(
-        "DRIVER={SQL Server};"
-        "SERVER=localhost\\SQLEXPRESS;"
-        "DATABASE=MiniAgriassistDB;"
-        "Trusted_Connection=yes;"
-    )
-    return connection
+    database_url = os.environ.get("DATABASE_URL")
+
+    if not database_url:
+        raise RuntimeError("DATABASE_URL environment variable is missing")
+
+    return psycopg.connect(database_url)
